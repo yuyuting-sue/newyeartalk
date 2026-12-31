@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>指尖说话</title>
+<meta name="description" content="打开摄像头，拇指碰一下手指，它就替你说新年祝福。Touch your thumb to a finger and it speaks a Chinese New Year greeting.">
+<meta property="og:title" content="指尖说话 · Finger Talk">
+<meta property="og:description" content="拇指碰一下手指，它就替你开口。Touch thumb to finger to say Happy New Year in Chinese.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='12' cy='18' r='9' fill='%23ff5c9a'/><circle cx='22' cy='11' r='6' fill='%23ffb3d0'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-mode="intro">
+  <video id="video" playsinline muted></video>
+  <canvas id="stage" aria-hidden="true"></canvas>
+
+  <header>
+    <span class="status" id="status" role="status"></span>
+    <div class="tools">
+      <button class="chip live-only" id="toggleVideo" aria-pressed="false">隐藏画面</button>
+      <button class="chip" id="openSettings" aria-expanded="false" aria-controls="settings">设置</button>
+    </div>
+  </header>
+
+  <main id="intro">
+    <h1>指尖说话</h1>
+    <p>拇指碰一下手指，它就替你开口。两只手都可以。</p>
+    <button class="primary" id="start">打开摄像头</button>
+    <p class="error" id="error" role="alert"></p>
+    <small>画面只在这台电脑上处理，不会上传。</small>
+  </main>
+
+  <div id="caption" aria-live="polite"><strong></strong><span></span></div>
+
+  <nav id="island" aria-label="每根手指对应的话">
+    <div class="shell">
+      <div id="dots" aria-hidden="true"></div>
+      <div id="dock"></div>
+    </div>
+  </nav>
+
+  <aside id="settings" aria-label="设置" inert>
+    <div class="sheet-head">
+      <h2>每根手指说什么</h2>
+      <button class="chip" id="closeSettings">完成</button>
+    </div>
+    <div id="hand" class="segment" role="group" aria-label="选择要编辑的手">
+      <button data-side="1">左手</button><button data-side="0">右手</button>
+    </div>
+    <div id="fingers"></div>
+    <div class="sliders card">
+      <label>语速 <output id="rateOut"></output>
+        <input type="range" id="rate" min="0.6" max="1.4" step="0.05"></label>
+      <label>触碰灵敏度 <output id="sensOut"></output>
+        <input type="range" id="sens" min="0.18" max="0.42" step="0.01"></label>
+      <label class="check"><input type="checkbox" id="single"> 只识别一只手，速度更快</label>
+    </div>
+    <button class="text" id="reset">恢复这只手的默认内容</button>
+  </aside>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
