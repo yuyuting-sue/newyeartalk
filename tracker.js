@@ -69,15 +69,16 @@ async function init(numHands, base) {
 onmessage = async ({ data }) => {
   if (data.type === 'init') return init(data.numHands, data.base).catch((e) => postMessage({ type: 'fail', message: String(e) }));
   if (data.type === 'hands') return landmarker?.setOptions({ numHands: data.numHands });
-  let landmarks = [], sides = [];
+  let landmarks = [], world = [], sides = [];
   const t0 = performance.now();
   try {
     lastTs = Math.max(lastTs + 1, performance.now());
     const res = landmarker.detectForVideo(data.frame, lastTs);
     landmarks = res.landmarks;
+    world = res.worldLandmarks;
     // 正数是右手，负数是左手，绝对值是把握程度。送进去的是没有镜像的原始画面，模型给的就是真实左右（用照片核对过）
     sides = (res.handedness ?? res.handednesses).map(([c]) => (c.categoryName === 'Right' ? 1 : -1) * c.score);
   } catch {}
   data.frame.close();
-  postMessage({ type: 'result', landmarks, sides, ms: performance.now() - t0 });
+  postMessage({ type: 'result', landmarks, world, sides, ms: performance.now() - t0 });
 };

@@ -24,7 +24,7 @@
 
   <main id="intro">
     <h1>指尖说话</h1>
-    <p>拇指碰一下手指，它就替你开口。两只手都可以。</p>
+    <p>拇指碰一下手指，它就替你开口。双手比个心，还会飘出爱心。</p>
     <button class="primary" id="start">打开摄像头</button>
     <p class="error" id="error" role="alert"></p>
     <small>画面只在这台电脑上处理，不会上传。</small>
@@ -41,11 +41,11 @@
 
   <aside id="settings" aria-label="设置" inert>
     <div class="sheet-head">
-      <h2>每根手指说什么</h2>
+      <h2>每个手势说什么</h2>
       <button class="chip" id="closeSettings">完成</button>
     </div>
-    <div id="hand" class="segment" role="group" aria-label="选择要编辑的手">
-      <button data-side="1">左手</button><button data-side="0">右手</button>
+    <div id="hand" class="segment" role="group" aria-label="选择要编辑的手势">
+      <button data-side="1">左手</button><button data-side="0">右手</button><button data-side="2">比心</button>
     </div>
     <div id="fingers"></div>
     <div class="sliders card">
@@ -55,7 +55,7 @@
         <input type="range" id="sens" min="0.18" max="0.42" step="0.01"></label>
       <label class="check"><input type="checkbox" id="single"> 只识别一只手，速度更快</label>
     </div>
-    <button class="text" id="reset">恢复这只手的默认内容</button>
+    <button class="text" id="reset">恢复这一组的默认内容</button>
   </aside>
 
   <script type="module" src="app.js"></script>

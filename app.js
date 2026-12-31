@@ -2,8 +2,9 @@ const $ = (s) => document.querySelector(s);
 // 编号 0 到 3 是右手食指到小指，4 到 7 是左手食指到小指
 const FINGERS = ['食指', '中指', '无名指', '小指'];
 const SIDES = ['右手', '左手'];
-const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
-const nameOf = (i) => SIDES[i >> 2] + FINGERS[i % 4];
+const HEART = 8; // 比心
+const ALL = [0, 1, 2, 3, 4, 5, 6, 7, HEART];
+const nameOf = (i) => (i === HEART ? '比心' : SIDES[i >> 2] + FINGERS[i % 4]);
 const TIPS = [8, 12, 16, 20];
 const DEFAULTS = {
   rate: 0.95,
@@ -18,6 +19,7 @@ const DEFAULTS = {
     { text: '大吉大利', note: 'Dà jí dà lì · Great luck and great fortune', voice: '' },
     { text: '年年有余', note: 'Nián nián yǒu yú · Abundance every year', voice: '' },
     { text: '红包拿来', note: 'Hóng bāo ná lái · Red envelope, please', voice: '' },
+    { text: '谢谢', note: 'Xiè xie · Thank you', voice: '' },
   ],
 };
 
@@ -48,8 +50,8 @@ async function clipStore(mode, fn) {
 
 /* ---------- 声音 ---------- */
 let audio;
-const clips = Array(8).fill(null);
-const rawClips = Array(8).fill(null);
+const clips = Array(9).fill(null);
+const rawClips = Array(9).fill(null);
 let playing = null;
 let currentUtterance = null; // 保留引用，避免 Chrome 提前回收
 
@@ -80,6 +82,20 @@ function tick(i) {
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
   o.connect(g).connect(audio.destination);
   o.start(t); o.stop(t + 0.18);
+}
+
+// 比心：三声轻柔的上行铃音
+function chime() {
+  if (!audio) return;
+  [659.3, 987.8, 1318.5].forEach((f, n) => {
+    const t = audio.currentTime + n * .07, o = audio.createOscillator(), v = audio.createGain();
+    o.frequency.value = f;
+    v.gain.setValueAtTime(.0001, t);
+    v.gain.exponentialRampToValueAtTime(.09, t + .012);
+    v.gain.exponentialRampToValueAtTime(.0001, t + .7);
+    o.connect(v).connect(audio.destination);
+    o.start(t); o.stop(t + .72);
+  });
 }
 
 const NOVELTY = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Wobble|Fred|Good News|Jester|Junior|Kathy|Organ|Superstar|Ralph|Trinoids|Whisper|Zarvox/;
@@ -135,10 +151,13 @@ function flashCard(i) {
   clearTimeout(cardTimers[i]);
   cardTimers[i] = setTimeout(() => { cards[i].classList.remove('on'); dots[i].classList.remove('on'); }, 900);
 }
-function fire(i) {
-  tick(i);
+function fire(i, at) {
+  if (i === HEART) {
+    chime();
+    at ??= { x: W / 2, y: H * .5, unit: .3 }; // 试听时从屏幕中间冒出来
+    love(at.x, at.y, at.unit);
+  } else { tick(i); flashCard(i); }
   speak(i);
-  flashCard(i);
   const box = $('#caption');
   box.children[0].textContent = cfg.phrases[i].text;
   box.children[1].textContent = cfg.phrases[i].note;
@@ -178,11 +197,11 @@ function fillVoices(sel) {
   sel.value = cfg.phrases[sel.dataset.i].voice;
   if (sel.selectedIndex < 0) sel.value = '';
 }
-let editSide = 1; // 设置里正在编辑哪只手
+let editSide = 1; // 设置里正在编辑哪一组：0 右手，1 左手，2 比心
 function renderSettings() {
   document.querySelectorAll('#hand button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.side === editSide));
-  $('#fingers').replaceChildren(...FINGERS.map((_, k) => {
-    const i = editSide * 4 + k, name = nameOf(i), p = cfg.phrases[i];
+  $('#fingers').replaceChildren(...ALL.filter((i) => i >> 2 === editSide).map((i) => {
+    const name = nameOf(i), p = cfg.phrases[i];
     const f = document.createElement('fieldset');
     f.innerHTML = `<div class="f-head">${name}</div><div class="card">
       <input class="say" maxlength="80" aria-label="${name}说的话" placeholder="要说的话">
@@ -277,7 +296,7 @@ addEventListener('pointerdown', (e) => {
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#settings').classList.contains('open')) return toggleSettings(false);
   if (e.target.matches('input, select') || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
-  if (e.key >= '1' && e.key <= '8') { unlockAudio(); fire(e.key - 1); }
+  if (e.key >= '1' && e.key <= '9') { unlockAudio(); fire(e.key - 1); }
 });
 
 /* ---------- 识别线程：页面一打开就预热 ---------- */
@@ -292,7 +311,7 @@ function startTracker() {
     if (data.type === 'progress') loadPct = data.pct;
     if (data.type === 'fail') { failed = true; console.error(data.message); }
     if (data.type === 'ready') { ready = true; }
-    if (data.type === 'result') { onResult(data.landmarks, data.sides); return; }
+    if (data.type === 'result') { onResult(data.landmarks, data.sides, data.world); return; }
     paintStatus();
   };
   tracker.postMessage({ type: 'init', numHands: numHands(), base: new URL('vendor', document.baseURI).href });
@@ -356,13 +375,13 @@ async function sendFrame() {
     tracker.postMessage({ type: 'frame', frame }, [frame]);
   } catch { busy = false; }
 }
-function onResult(landmarks, sides) {
+function onResult(landmarks, sides, world) {
   const began = sentAt;
   busy = false;
   if (!live) return;
   if (missed) sendFrame();
   const now = performance.now(), cost = Math.min(now - began, 500);
-  ingest(landmarks, sides, now);
+  ingest(landmarks, sides, now, world);
   costAvg = costAvg ? costAvg * 0.9 + cost * 0.1 : cost;
   if (frames++ % 20 === 0) paintStatus();
 }
@@ -374,17 +393,18 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z - b.z) * 0.6);
 function newHand(raw, side) {
   return { side, vote: 0, age: 0, raw, pos: raw.map((p) => ({ ...p })), active: -1, pending: -1, count: 0, firedAt: 0, seen: 0, alpha: 0, glow: [0, 0, 0, 0] };
 }
-function ingest(list, sides, now) {
+function ingest(list, sides, now, world) {
   const aspect = video.videoWidth / video.videoHeight;
+  // 统一成以画面高度为 1 的坐标，并左右镜像
+  const raws = list.map((lm) => lm.map((p) => ({ x: (1 - p.x) * aspect, y: p.y, z: p.z * aspect })));
+  const loving = lovely(raws, world, now);
   // 两只手被认成同一侧时，把握小的那只改判
   if (sides.length === 2 && sides[0] * sides[1] > 0) {
     const weak = Math.abs(sides[0]) < Math.abs(sides[1]) ? 0 : 1;
     sides[weak] *= -.5;
   }
   const free = new Set(hands);
-  list.forEach((lm, n) => {
-    // 统一成以画面高度为 1 的坐标，并左右镜像
-    const raw = lm.map((p) => ({ x: (1 - p.x) * aspect, y: p.y, z: p.z * aspect }));
+  raws.forEach((raw, n) => {
     const side = sides[n] > 0 ? 0 : 1;
     let best = null, bd = 0.35;
     for (const h of free) {
@@ -397,7 +417,8 @@ function ingest(list, sides, now) {
     if (Math.abs(best.vote) > 1 && best.active < 0) best.side = best.vote > 0 ? 0 : 1;
     best.age++;
     best.seen = now;
-    if (best.age > 2) detectTouch(best, now, fire);
+    if (loving) { best.active = best.pending = -1; best.count = 0; }
+    else if (best.age > 2) detectTouch(best, now, fire);
   });
 }
 const palm = (p) => Math.max(dist(p[0], p[9]), dist(p[5], p[17]) * 1.35, 1e-4);
@@ -420,6 +441,123 @@ function detectTouch(h, now, onTouch) {
     onTouch(h.side * 4 + i);
     burst(h, i);
   }
+}
+
+/* ---------- 比心 ---------- */
+// 形状、颜色、运动和判断条件都沿用「Open your hands」项目
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const R = (a, b) => a + Math.random() * (b - a);
+const G = () => (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.22; // 近似高斯
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const mixStep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// 预先画好 4 种桃粉色、6 级晕染的爱心：下端更透，叠在一起会变深
+const HEART_COLORS = [[242, 42, 134], [238, 47, 136], [245, 59, 142], [233, 36, 128]];
+const SOFT = 6, SPRITE = 160;
+let sprites;
+function heartSprite([r, gr, b], soft) {
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = c.height = SPRITE;
+  const img = x.createImageData(SPRITE, SPRITE);
+  const edge = (px, py) => { // 到爱心边缘的距离，里面为负
+    px = Math.abs(px);
+    if (px + py > 1) return Math.hypot(px - .25, py - .75) - .35355;
+    const m = .5 * Math.max(px + py, 0);
+    return Math.min(Math.hypot(px, py - 1), Math.hypot(px - m, py - m)) * Math.sign(px - py);
+  };
+  const w = Math.max(.012 + .058 * soft, .012);
+  for (let j = 0; j < SPRITE; j++) for (let i = 0; i < SPRITE; i++) {
+    const qx = (i + .5) / SPRITE * 2 - 1, qy = 1 - (j + .5) / SPRITE * 2, px = qx * 1.15, py = qy * 1.15;
+    const d = edge(px * 1.12, py * 1.12 + .56) / 1.12 - .028, y = mixStep(-.52, .4, py);
+    const a = (1 - mixStep(-w, w, d)) * (.68 + .32 * y);
+    const fade = 1 - mixStep(.7, 1, Math.max(Math.abs(qx), Math.abs(qy)));
+    const sh = .13 * Math.exp(-Math.max(d, 0) * 16) * (1 - soft) * fade * (1 - a), all = a + sh; // 一圈极淡的投影
+    if (all < .004) continue;
+    const o = (j * SPRITE + i) * 4, up = (v, k) => Math.min(255, v * (k + (1 - k) * y));
+    img.data[o] = (r * a + 64 * sh) / all;
+    img.data[o + 1] = (up(gr, 1.25) * a + 8 * sh) / all;
+    img.data[o + 2] = (up(b, .98) * a + 31 * sh) / all;
+    img.data[o + 3] = all * 255;
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+
+let hearts = [];
+const loveState = { on: false, last: -1e9, seen: -1e9, since: 0, prev: null, emit: 0, x: 0, y: 0, unit: .3, two: false };
+// 坐标用屏幕像素，速度和大小以半个屏幕高为 1
+function heart(x, y, unit, wait = 0) {
+  hearts.push({ t: -wait, x, y, ox: G() * unit * .16, oy: R(-.05, .3) * unit, born: false, s: clamp(unit * .24, .032, .085) * R(.6, 1.2), up: R(.3, .62), vx: G() * .2,
+    ph: R(0, 6.28), sw: R(.04, .1), f: R(1.4, 2.6), tilt: G() * .2, c: Math.floor(R(0, 4)), life: R(1.7, 2.7) });
+  if (hearts.length > 160) hearts.shift();
+}
+function love(x, y, unit) {
+  const n = calm ? 6 : 16, first = 5; // 先弹出 5 颗，其余一颗接一颗
+  for (let i = 0; i < n; i++) heart(x, y, unit, i < first ? i * .03 : .2 + (i - first) * .1);
+}
+function drawHearts(dt, now) {
+  const L = loveState, U = H / 2;
+  // 一直比着就持续冒
+  if (L.on && !calm && (L.emit += dt) > .14 && now - L.last > 1300) { L.emit = 0; heart(L.x, L.y, L.unit); }
+  if (!hearts.length) return;
+  for (const h of hearts) {
+    h.t += dt;
+    if (h.t < 0) continue;
+    if (!h.born) { h.born = true; if (L.on) { h.x = L.x; h.y = L.y; } h.x += h.ox * U; h.y -= h.oy * U; }
+    const f = h.t / h.life, wave = Math.sin(h.t * h.f + h.ph);
+    if (f >= 1) continue;
+    h.x += (h.vx + wave * h.sw) * dt * U; h.y -= h.up * dt * U;
+    const grow = (1 - Math.exp(-h.t * 11) * Math.cos(h.t * 15) * .5) * (1 + f * .22); // 轻弹一下到位，之后缓缓变大
+    const half = h.s * grow * 1.714 * U;
+    g.save();
+    g.translate(h.x, h.y); g.rotate(-(h.tilt + wave * .09));
+    g.globalAlpha = .93 * (1 - f) ** .85;
+    g.drawImage(sprites[h.c][Math.round(clamp(f * 1.3 - .35, 0, 1) * (SOFT - 1))], -half, -half, half * 2, half * 2);
+    g.restore();
+  }
+  hearts = hearts.filter((h) => h.t < h.life);
+}
+
+// 双手比心：两食指尖相接、两拇指尖相接在下方，食指向上拱起。单手比心：拇指与食指尖交叠，其余三指收紧
+function heartShape(m, world, now) {
+  const L = loveState, flat = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const d3 = (w, a, b) => Math.hypot(w[a].x - w[b].x, w[a].y - w[b].y, w[a].z - w[b].z);
+  if (m.length > 1) {
+    const [a, b] = m, s = Math.max(.02, (flat(a[0], a[9]) + flat(b[0], b[9])) / 2), mid = (i) => ({ x: (a[i].x + b[i].x) / 2, y: (a[i].y + b[i].y) / 2 });
+    const cur = { t: now, I: flat(a[8], b[8]) / s, T: flat(a[4], b[4]) / s }, p = L.prev, dt = p ? now - p.t : 0;
+    L.prev = cur;
+    // 指尖还在靠拢时往前预测 45 毫秒，抵消识别延迟
+    const lead = (k) => Math.max(0, dt > 0 && dt < 150 ? cur[k] + Math.max(-.35, Math.min(0, (cur[k] - p[k]) / dt) * 45) : cur[k]);
+    const I = lead('I'), T = lead('T'), top = mid(8), low = mid(4);
+    const tall = (low.y - top.y) / s, wide = flat(a[5], b[5]) / s, arch = (top.y - mid(6).y) / s;
+    const bend = (d3(world[0], 8, 0) / d3(world[0], 5, 0) + d3(world[1], 8, 0) / d3(world[1], 5, 0)) / 2; // 双手合十时食指是直的
+    if (bend < 1.52 && cur.I < .95 && cur.T < 1 && I < .6 && T < .75 && tall > .3 && tall < 1.3 && wide > .7 && arch > -.12) {
+      return { x: (top.x + low.x) / 2, y: (top.y + low.y) / 2, size: s, two: true, sure: I < .42 && T < .55 && tall > .45 && arch > 0 };
+    }
+  } else L.prev = null;
+  for (let i = 0; i < m.length; i++) {
+    const w = world[i], q = m[i], d = (a, b) => d3(w, a, b), s = d(0, 9);
+    const rest = (d(12, 0) / s + d(16, 0) / d(13, 0) + d(20, 0) / d(17, 0)) / 3;
+    if (d(4, 8) / s < .42 && d(4, 8) < d(4, 12) && d(8, 0) / d(5, 0) > 1.15 && d(4, 0) / d(5, 0) > 1.15 && rest < 1 && q[8].y < q[0].y) {
+      return { x: (q[4].x + q[8].x) / 2, y: (q[4].y + q[8].y) / 2, size: flat(q[0], q[9]), two: false, sure: false };
+    }
+  }
+  return null;
+}
+// 返回 true 表示正在比心，手指触碰先让路
+function lovely(m, world, now) {
+  const L = loveState;
+  let h = world?.length === m.length ? heartShape(m, world, now) : null;
+  if (h && !h.two && L.on && L.two) h = null; // 双手松开时路过的捏合，不算继续比心
+  if (h) {
+    if (L.pend !== h.two) { L.pend = h.two; L.since = 0; }
+    L.since ||= now; L.seen = now; L.two = h.two;
+    const c = toScreen({ x: h.x, y: h.y, z: 0 }), o = toScreen({ x: h.x, y: h.y + h.size, z: 0 });
+    L.x = c.x; L.y = c.y; L.unit = (o.y - c.y) / (H / 2) * (h.two ? 1 : .8);
+    if (!L.on && (h.sure || now - L.since >= (h.two ? 15 : 320)) && now - L.last > 500) { L.on = true; L.last = now; L.emit = 0; fire(HEART, L); }
+  } else if (now - L.seen > 60) L.since = 0;
+  if (now - L.seen > 260) L.on = false; // 容忍短暂漏检，不重复触发
+  return L.on || !!h;
 }
 
 /* ---------- 首页的演示手 ---------- */
@@ -519,14 +657,14 @@ function drawHand(h) {
   // 拇指靠近时，先拉出一条细线提示
   TIPS.forEach((t, i) => {
     const d = dist(p[4], p[t]) / s;
-    if (d < .75 && d > .12 && h.active < 0) {
+    if (d < .75 && d > .12 && h.active < 0 && !loveState.on) {
       g.globalAlpha = h.alpha * (1 - d / .75);
       g.strokeStyle = c.hot; g.lineWidth = 1.2 * u;
       g.beginPath(); g.moveTo(p[4].x, p[4].y); g.lineTo(p[t].x, p[t].y); g.stroke();
       g.globalAlpha = h.alpha;
     }
   });
-  drawLabels(h, p, s, w, c);
+  if (!loveState.on) drawLabels(h, p, s, w, c);
   g.globalAlpha = 1;
 }
 
@@ -565,10 +703,13 @@ function draw(now) {
   prev = now;
   if (!live && document.body.dataset.mode === 'intro') demo(now);
   g.clearRect(0, 0, W, H);
+  drawHearts(dt * .01667, now);
 
   for (let n = hands.length - 1; n >= 0; n--) {
     const h = hands[n], gone = now - h.seen > 220;
-    h.alpha = Math.max(0, Math.min(1, h.alpha + (gone ? -.12 : .14) * dt));
+    // 比心时骨骼淡下去，把画面让给爱心
+    const full = loveState.on && live ? .35 : 1;
+    h.alpha = gone ? Math.max(0, h.alpha - .12 * dt) : h.alpha < full ? Math.min(full, h.alpha + .14 * dt) : Math.max(full, h.alpha - .14 * dt);
     if (gone && h.alpha === 0) { hands.splice(n, 1); continue; }
     if (!demoHands.includes(h)) {
       // 动得快就紧跟，静止时才平滑，既不抖也不拖
@@ -594,6 +735,7 @@ function draw(now) {
 }
 
 /* ---------- 启动 ---------- */
+sprites = HEART_COLORS.map((c) => Array.from({ length: SOFT }, (_, k) => heartSprite(c, k / (SOFT - 1))));
 startTracker();
 renderDock();
 renderSettings();
