@@ -12,6 +12,7 @@ const DEFAULTS = {
   rate: 0.95,
   sens: 0.28,
   single: false,
+  sound: 'fire', // fire 烟花声，talk 机器说话
   phrases: [
     { text: 'Happy New Year!', note: '新年快乐', voice: '' },
     { text: '新年快乐', note: 'Xīn nián kuài lè · Happy New Year', voice: '' },
@@ -90,9 +91,7 @@ function chime() {
   });
 }
 
-// 烟花的声音走单独的通道：说话时压低，说完再放大，不盖住人声
-const FX_LOW = .42, FX_FULL = 1;
-let fxBus, duckTimer, airy, hiss, glitter;
+let fxBus, airy, hiss, glitter;
 function makeBuffer(sec, fill) {
   const b = audio.createBuffer(1, Math.round(audio.sampleRate * sec), audio.sampleRate);
   fill(b.getChannelData(0), audio.sampleRate);
@@ -100,12 +99,13 @@ function makeBuffer(sec, fill) {
 }
 function fx() {
   if (fxBus) return fxBus;
-  const limit = audio.createDynamicsCompressor(), soft = audio.createBiquadFilter(), air = audio.createConvolver(), wet = audio.createGain();
+  const limit = audio.createDynamicsCompressor(), soft = audio.createBiquadFilter(), air = audio.createConvolver(), wet = audio.createGain(), loud = audio.createGain();
   limit.threshold.value = -20; limit.ratio.value = 6; limit.attack.value = .001;
   soft.type = 'lowpass'; soft.frequency.value = 7600; // 去掉最尖的高音，不刺耳
   wet.gain.value = .5;
-  fxBus = audio.createGain(); fxBus.gain.value = FX_FULL;
-  fxBus.connect(soft); soft.connect(limit); soft.connect(air).connect(wet).connect(limit); limit.connect(audio.destination);
+  fxBus = audio.createGain(); fxBus.gain.value = 2.2;
+  fxBus.connect(soft); soft.connect(limit); soft.connect(air).connect(wet).connect(limit); limit.connect(loud).connect(audio.destination);
+  loud.gain.value = .75;
   const noise = () => Math.random() * 2 - 1;
   air.buffer = makeBuffer(1.3, (d, sr) => { let y = 0; for (let i = 0; i < d.length; i++) { y += (noise() - y) * .45; d[i] = y * Math.exp(-i / sr * 4.5); } }); // 户外的一点回声
   airy = makeBuffer(2, (d) => { for (let i = 0; i < d.length; i++) d[i] = noise(); });
@@ -113,14 +113,6 @@ function fx() {
   hiss = makeBuffer(2, (d, sr) => { for (let i = 0; i < d.length; i++) d[i] = noise() * .35; grains(d, sr, 420, .0016); }); // 滋：细密的火花声
   glitter = makeBuffer(2.4, (d, sr) => { grains(d, sr, 95, .003); for (let i = 0; i < d.length; i++) d[i] = Math.tanh(d[i] * 1.6) * .5; }); // 落下的细碎声，压平突出的尖峰
   return fxBus;
-}
-function duck(on) {
-  clearTimeout(duckTimer);
-  if (!audio) return;
-  const v = fx().gain, t = audio.currentTime;
-  v.cancelScheduledValues(t);
-  v.setTargetAtTime(on ? FX_LOW : FX_FULL, t, on ? .015 : .2);
-  if (on) duckTimer = setTimeout(() => duck(false), 8000); // 万一浏览器没通知说完了
 }
 // points: [秒, 音量] 的包络
 function sand(out, buffer, t, f0, f1, q, points) {
@@ -182,20 +174,15 @@ function speak(i) {
     playing = audio.createBufferSource();
     playing.buffer = clips[i].buffer;
     playing.connect(audio.destination);
-    const mine = playing;
-    mine.onended = () => { if (playing === mine) { playing = null; duck(false); } };
     playing.start(0, clips[i].offset);
-    duck(true);
     return;
   }
-  if (!p.text.trim()) return duck(false);
+  if (!p.text.trim()) return;
   const u = currentUtterance = new SpeechSynthesisUtterance(p.text);
   const v = pickVoice(p);
   if (v) u.voice = v;
   u.lang = v ? v.lang : FULL[guessLang(p.text)];
   u.rate = cfg.rate;
-  u.onend = u.onerror = () => { if (currentUtterance === u) duck(false); }; // 被下一句打断时不算说完
-  duck(true);
   speechSynthesis.speak(u);
 }
 
@@ -212,11 +199,11 @@ function flashCard(i) {
 }
 function fire(i, at) {
   if (i === HEART) {
-    chime();
+    if (cfg.sound === 'fire') chime();
     at ??= { x: W / 2, y: H * .5, unit: .3 }; // 试听时从屏幕中间冒出来
     love(at.x, at.y, at.unit);
   } else { flashCard(i); launch(i, at); }
-  speak(i);
+  if (cfg.sound === 'talk') speak(i);
   const box = $('#caption');
   box.children[0].textContent = cfg.phrases[i].text;
   box.children[1].textContent = cfg.phrases[i].note;
@@ -292,7 +279,12 @@ function renderSettings() {
   }));
   $('#rate').value = cfg.rate; $('#sens').value = cfg.sens;
   $('#single').checked = cfg.single;
+  paintSound();
   paintSliders();
+}
+function paintSound() {
+  document.querySelectorAll('#sound button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.sound === cfg.sound));
+  document.body.classList.toggle('no-talk', cfg.sound !== 'talk'); // 不说话时，语音相关的设置先收起来
 }
 function paintSliders() {
   $('#rateOut').textContent = cfg.rate.toFixed(2) + ' 倍';
@@ -338,6 +330,12 @@ function toggleSettings(open) {
 }
 $('#openSettings').onclick = () => toggleSettings(!$('#settings').classList.contains('open'));
 $('#closeSettings').onclick = () => toggleSettings(false);
+document.querySelectorAll('#sound button').forEach((b) => { b.onclick = () => {
+  if (recorder) return;
+  cfg.sound = b.dataset.sound; save(); paintSound();
+  playing?.stop(); playing = null; speechSynthesis.cancel();
+  unlockAudio();
+}; });
 $('#rate').oninput = (e) => { cfg.rate = +e.target.value; paintSliders(); save(); };
 $('#sens').oninput = (e) => { cfg.sens = +e.target.value; paintSliders(); save(); };
 $('#single').onchange = (e) => { cfg.single = e.target.checked; save(); if (ready) tracker.postMessage({ type: 'hands', numHands: numHands() }); };
@@ -391,7 +389,7 @@ $('#start').onclick = async () => {
   err.textContent = '';
   btn.disabled = true; btn.textContent = '正在打开';
   unlockAudio();
-  speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(' '), { volume: 0 })); // 预热语音引擎
+  if (cfg.sound === 'talk') speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(' '), { volume: 0 })); // 预热语音引擎
   try {
     if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'Insecure' });
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -645,7 +643,7 @@ function brightness() {
 function launch(i, from) {
   const start = from ?? { x: W * R(.25, .75), y: H * .78 }; // 用按钮点的，从下方升起
   const s = sky?.launch(i, start, skyView(), brightness());
-  fireworkSound(i, s?.climb ?? .1, clamp((s?.x ?? start.x) / W * 2 - 1, -1, 1) * .6);
+  if (cfg.sound === 'fire') fireworkSound(i, s?.climb ?? .1, clamp((s?.x ?? start.x) / W * 2 - 1, -1, 1) * .6);
 }
 
 /* ---------- 首页的演示手 ---------- */

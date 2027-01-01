@@ -25,13 +25,15 @@
 
   <main id="intro">
     <h1>指尖说话</h1>
-    <p>拇指碰一下手指，它就替你开口。双手比个心，还会飘出爱心。</p>
+    <p>拇指碰一下手指，祝福和烟花一起绽放。双手比个心，还会飘出爱心。</p>
     <button class="primary" id="start">打开摄像头</button>
     <p class="error" id="error" role="alert"></p>
     <small>画面只在这台电脑上处理，不会上传。</small>
   </main>
 
   <div id="caption" aria-live="polite"><strong></strong><span></span></div>
+
+  <p id="credit">Created by @syt_suesue</p>
 
   <nav id="island" aria-label="每根手指对应的话">
     <div class="shell">
@@ -45,12 +47,16 @@
       <h2>每个手势说什么</h2>
       <button class="chip" id="closeSettings">完成</button>
     </div>
+    <div class="f-head">触碰时的声音</div>
+    <div id="sound" class="segment" role="group" aria-label="触碰时的声音">
+      <button data-sound="fire">烟花声</button><button data-sound="talk">机器说话</button>
+    </div>
     <div id="hand" class="segment" role="group" aria-label="选择要编辑的手势">
       <button data-side="1">左手</button><button data-side="0">右手</button><button data-side="2">比心</button>
     </div>
     <div id="fingers"></div>
     <div class="sliders card">
-      <label>语速 <output id="rateOut"></output>
+      <label class="talk-only">语速 <output id="rateOut"></output>
         <input type="range" id="rate" min="0.6" max="1.4" step="0.05"></label>
       <label>触碰灵敏度 <output id="sensOut"></output>
         <input type="range" id="sens" min="0.18" max="0.42" step="0.01"></label>

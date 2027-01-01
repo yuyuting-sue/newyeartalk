@@ -73,6 +73,12 @@ h1 { font-size: 34px; font-weight: 600; line-height: 1.2; letter-spacing: .01em;
 .pure #caption span { color: var(--ink-2); }
 [data-mode=intro] #caption { display: none; }
 
+/* 左下角署名 */
+#credit {
+  position: fixed; z-index: 1; left: max(20px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom));
+  font-size: 13px; font-weight: 500; letter-spacing: .01em; color: var(--ink-2); pointer-events: none;
+}
+[data-mode=live]:not(.pure) #credit { color: rgba(255, 255, 255, .88); text-shadow: 0 0 3px rgba(0, 0, 0, .5), 0 1px 8px rgba(0, 0, 0, .45); }
 /* 灵动岛：平时只有八个小点，鼠标移上去展开 */
 #island {
   --w: min(900px, calc(100vw - 32px)); --h: 54px;
@@ -128,6 +134,9 @@ h2 { font-size: 15px; font-weight: 600; }
 .segment { display: flex; margin-top: 12px; padding: 2px; border-radius: 9px; background: rgba(118, 118, 128, .14); }
 .segment button { flex: 1; height: 26px; border-radius: 7px; font-size: 12.5px; }
 .segment button[aria-pressed=true] { background: #fff; font-weight: 500; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+#settings > .f-head { margin-top: 14px; }
+#sound { margin: 0 0 18px; }
+.no-talk .talk-only, .no-talk #fingers select, .no-talk .record, .no-talk .drop { display: none !important; }
 fieldset { border: 0; padding: 0; margin-top: 14px; min-width: 0; }
 .f-head { padding: 0 10px 5px; font-size: 11.5px; color: var(--ink-2); }
 .card { background: #fff; border-radius: 11px; overflow: hidden; }
@@ -162,5 +171,5 @@ fieldset { border: 0; padding: 0; margin-top: 14px; min-width: 0; }
   #intro { bottom: 160px; }
   #caption { bottom: 142px; }
 }
-@media (max-width: 480px) { #dock button { padding: 0 3px; } #dock b { font-size: 11.5px; } }
+@media (max-width: 480px) { #credit { left: 16px; bottom: 62px; font-size: 12px; } #dock button { padding: 0 3px; } #dock b { font-size: 11.5px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01s !important; } }
