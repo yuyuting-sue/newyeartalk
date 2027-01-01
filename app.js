@@ -1,3 +1,5 @@
+import { createFireworks } from './fireworks.js';
+
 const $ = (s) => document.querySelector(s);
 // 编号 0 到 3 是右手食指到小指，4 到 7 是左手食指到小指
 const FINGERS = ['食指', '中指', '无名指', '小指'];
@@ -74,16 +76,6 @@ async function decodeClip(i) {
   clips[i] = { buffer, offset: trimStart(buffer) };
 }
 
-function tick(i) {
-  if (!audio) return;
-  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
-  o.frequency.value = [880, 988, 1175, 1319, 587, 659, 784, 880][i];
-  g.gain.setValueAtTime(0.09, t);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-  o.connect(g).connect(audio.destination);
-  o.start(t); o.stop(t + 0.18);
-}
-
 // 比心：三声轻柔的上行铃音
 function chime() {
   if (!audio) return;
@@ -96,6 +88,68 @@ function chime() {
     o.connect(v).connect(audio.destination);
     o.start(t); o.stop(t + .72);
   });
+}
+
+// 烟花的声音走单独的通道：说话时压低，说完再放大，不盖住人声
+const FX_LOW = .42, FX_FULL = 1;
+let fxBus, duckTimer, airy, hiss, glitter;
+function makeBuffer(sec, fill) {
+  const b = audio.createBuffer(1, Math.round(audio.sampleRate * sec), audio.sampleRate);
+  fill(b.getChannelData(0), audio.sampleRate);
+  return b;
+}
+function fx() {
+  if (fxBus) return fxBus;
+  const limit = audio.createDynamicsCompressor(), soft = audio.createBiquadFilter(), air = audio.createConvolver(), wet = audio.createGain();
+  limit.threshold.value = -20; limit.ratio.value = 6; limit.attack.value = .001;
+  soft.type = 'lowpass'; soft.frequency.value = 7600; // 去掉最尖的高音，不刺耳
+  wet.gain.value = .5;
+  fxBus = audio.createGain(); fxBus.gain.value = FX_FULL;
+  fxBus.connect(soft); soft.connect(limit); soft.connect(air).connect(wet).connect(limit); limit.connect(audio.destination);
+  const noise = () => Math.random() * 2 - 1;
+  air.buffer = makeBuffer(1.3, (d, sr) => { let y = 0; for (let i = 0; i < d.length; i++) { y += (noise() - y) * .45; d[i] = y * Math.exp(-i / sr * 4.5); } }); // 户外的一点回声
+  airy = makeBuffer(2, (d) => { for (let i = 0; i < d.length; i++) d[i] = noise(); });
+  const grains = (d, sr, rate, len) => { for (let n = rate * d.length / sr; n > 0; n--) { const p = Math.floor(Math.random() * d.length), v = .25 + Math.random() ** 3; for (let i = 0; i < sr * len * 5 && p + i < d.length; i++) d[p + i] += noise() * v * Math.exp(-i / (sr * len)); } };
+  hiss = makeBuffer(2, (d, sr) => { for (let i = 0; i < d.length; i++) d[i] = noise() * .35; grains(d, sr, 420, .0016); }); // 滋：细密的火花声
+  glitter = makeBuffer(2.4, (d, sr) => { grains(d, sr, 95, .003); for (let i = 0; i < d.length; i++) d[i] = Math.tanh(d[i] * 1.6) * .5; }); // 落下的细碎声，压平突出的尖峰
+  return fxBus;
+}
+function duck(on) {
+  clearTimeout(duckTimer);
+  if (!audio) return;
+  const v = fx().gain, t = audio.currentTime;
+  v.cancelScheduledValues(t);
+  v.setTargetAtTime(on ? FX_LOW : FX_FULL, t, on ? .015 : .2);
+  if (on) duckTimer = setTimeout(() => duck(false), 8000); // 万一浏览器没通知说完了
+}
+// points: [秒, 音量] 的包络
+function sand(out, buffer, t, f0, f1, q, points) {
+  const n = audio.createBufferSource(), b = audio.createBiquadFilter(), v = audio.createGain(), len = points.at(-1)[0];
+  n.buffer = buffer; n.loop = true;
+  b.type = 'bandpass'; b.Q.value = q;
+  b.frequency.setValueAtTime(f0, t); b.frequency.exponentialRampToValueAtTime(f1, t + len);
+  v.gain.setValueAtTime(.0001, t);
+  for (const [at, vol] of points) v.gain.exponentialRampToValueAtTime(Math.max(vol, .0001), t + at);
+  n.connect(b).connect(v).connect(out);
+  n.start(t, Math.random() * 1.5); n.stop(t + len + .02);
+}
+// 每根手指的绽放声是不同的一组清亮和音
+const CHORDS = [[784, 1175, 1568], [880, 1319, 1760], [659, 988, 1319], [1047, 1568, 2093], [698, 1047, 1397], [784, 1319, 1976], [587, 880, 1175], [988, 1480, 1976]];
+function fireworkSound(i, climb, pan) {
+  if (!audio) return;
+  const out = audio.createStereoPanner(), t = audio.currentTime, b = t + climb;
+  out.pan.value = pan; out.connect(fx());
+  sand(out, hiss, t, 3000, 5200, .8, [[.05, .3], [climb * .7, .42], [climb + .04, .0001]]);      // 滋
+  sand(out, airy, b, 2600, 1300, .5, [[.018, .2], [.12, .07], [.5, .0001]]);                     // 轻轻散开的一声，没有低音
+  CHORDS[i].forEach((f, n) => [[1, .085], [2.01, .018]].forEach(([k, vol]) => {
+    const o = audio.createOscillator(), v = audio.createGain(), at = b + n * .035;
+    o.frequency.value = f * k;
+    v.gain.setValueAtTime(.0001, at); v.gain.exponentialRampToValueAtTime(vol, at + .012); v.gain.exponentialRampToValueAtTime(.0001, at + 1.3 / k);
+    o.connect(v).connect(out); o.start(at); o.stop(at + 1.35);
+  }));
+  const second = i === 7 ? .6 : .12; // 花中开花的那种，第二次绽放时更密
+  const much = i === 7 ? 1 : 1.5;
+  sand(out, glitter, b, 4200, 3000, .6, [[.05, .3 * much], [second, much], [second + .6, .6 * much], [2.4, .0001]]);
 }
 
 const NOVELTY = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Wobble|Fred|Good News|Jester|Junior|Kathy|Organ|Superstar|Ralph|Trinoids|Whisper|Zarvox/;
@@ -128,15 +182,20 @@ function speak(i) {
     playing = audio.createBufferSource();
     playing.buffer = clips[i].buffer;
     playing.connect(audio.destination);
+    const mine = playing;
+    mine.onended = () => { if (playing === mine) { playing = null; duck(false); } };
     playing.start(0, clips[i].offset);
+    duck(true);
     return;
   }
-  if (!p.text.trim()) return;
+  if (!p.text.trim()) return duck(false);
   const u = currentUtterance = new SpeechSynthesisUtterance(p.text);
   const v = pickVoice(p);
   if (v) u.voice = v;
   u.lang = v ? v.lang : FULL[guessLang(p.text)];
   u.rate = cfg.rate;
+  u.onend = u.onerror = () => { if (currentUtterance === u) duck(false); }; // 被下一句打断时不算说完
+  duck(true);
   speechSynthesis.speak(u);
 }
 
@@ -156,7 +215,7 @@ function fire(i, at) {
     chime();
     at ??= { x: W / 2, y: H * .5, unit: .3 }; // 试听时从屏幕中间冒出来
     love(at.x, at.y, at.unit);
-  } else { tick(i); flashCard(i); }
+  } else { flashCard(i); launch(i, at); }
   speak(i);
   const box = $('#caption');
   box.children[0].textContent = cfg.phrases[i].text;
@@ -311,6 +370,7 @@ function startTracker() {
     if (data.type === 'progress') loadPct = data.pct;
     if (data.type === 'fail') { failed = true; console.error(data.message); }
     if (data.type === 'ready') { ready = true; }
+    if (data.type === 'mask') { sky?.setMask(data.mask, data.w, data.h); return; }
     if (data.type === 'result') { onResult(data.landmarks, data.sides, data.world); return; }
     paintStatus();
   };
@@ -359,7 +419,7 @@ $('#start').onclick = async () => {
 
 const nextFrame = () => video.requestVideoFrameCallback ? video.requestVideoFrameCallback(onFrame) : requestAnimationFrame(onFrame);
 let costAvg = 0, frames = 0;
-let missed = false;
+let missed = false, sentFrames = 0;
 function onFrame() {
   if (!live) return;
   nextFrame();
@@ -372,7 +432,9 @@ async function sendFrame() {
   sentAt = performance.now();
   try {
     const frame = await createImageBitmap(video, { resizeWidth: 480, resizeHeight: Math.round(480 * video.videoHeight / video.videoWidth) });
-    tracker.postMessage({ type: 'frame', frame }, [frame]);
+    // 放烟花时勤一点更新人物轮廓，平时只偶尔更新，省电
+    const mask = sentFrames++ % (sky?.busy ? 2 : 10) === 0 && !document.body.classList.contains('pure');
+    tracker.postMessage({ type: 'frame', frame, mask }, [frame]);
   } catch { busy = false; }
 }
 function onResult(landmarks, sides, world) {
@@ -438,7 +500,7 @@ function detectTouch(h, now, onTouch) {
   // 碰得很实就立刻响，边缘情况多确认一帧，避免划过时误触；电脑忙、帧率低时少等一点
   if ((h.count >= 2 || d[i] < cfg.sens * (costAvg > 40 ? 0.8 : 0.6)) && now - h.firedAt > 180) {
     h.active = i; h.firedAt = now; h.glow[i] = 1;
-    onTouch(h.side * 4 + i);
+    onTouch(h.side * 4 + i, toScreen(p[TIPS[i]]));
     burst(h, i);
   }
 }
@@ -558,6 +620,32 @@ function lovely(m, world, now) {
   } else if (now - L.seen > 60) L.since = 0;
   if (now - L.seen > 260) L.on = false; // 容忍短暂漏检，不重复触发
   return L.on || !!h;
+}
+
+/* ---------- 烟花 ---------- */
+let sky = null;
+try { sky = createFireworks($('#sky')); } catch (e) { console.warn('fireworks', e); }
+const onVideo = () => live && !document.body.classList.contains('pure');
+function skyView() {
+  if (!onVideo() || !video.videoWidth) return { W, H, cover: null };
+  const a = video.videoWidth / video.videoHeight, k = Math.max(W / a, H);
+  return { W, H, cover: [(a * k - W) / 2 / (a * k), (k - H) / 2 / k, W / (a * k), H / k] };
+}
+// 背景有多亮：很亮时烟花换成更深的颜色，不然看不见
+const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+probe.canvas.width = 16; probe.canvas.height = 9;
+function brightness() {
+  if (!onVideo()) return 1;
+  probe.drawImage(video, 0, 0, 16, 9);
+  const d = probe.getImageData(0, 0, 16, 5).data; // 只看上半部分，烟花开在那里
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
+  return mixStep(.45, .8, sum / (d.length / 4) / 255);
+}
+function launch(i, from) {
+  const start = from ?? { x: W * R(.25, .75), y: H * .78 }; // 用按钮点的，从下方升起
+  const s = sky?.launch(i, start, skyView(), brightness());
+  fireworkSound(i, s?.climb ?? .1, clamp((s?.x ?? start.x) / W * 2 - 1, -1, 1) * .6);
 }
 
 /* ---------- 首页的演示手 ---------- */
@@ -703,6 +791,7 @@ function draw(now) {
   prev = now;
   if (!live && document.body.dataset.mode === 'intro') demo(now);
   g.clearRect(0, 0, W, H);
+  sky?.draw(dt * .01667, skyView());
   drawHearts(dt * .01667, now);
 
   for (let n = hands.length - 1; n >= 0; n--) {
